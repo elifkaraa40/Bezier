@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>Final Project: Cinematic Weather</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.6.0/p5.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.6.0/addons/p5.sound.min.js"></script>
+  <style>
+    body { margin: 0; padding: 0; overflow: hidden; background-color: #0f0f1a; transition: background-color 2s; }
+
+    #controls {
+      position: absolute; top: 15px; left: 15px; width: 300px;
+      background: rgba(20, 25, 40, 0.90); backdrop-filter: blur(12px);
+      padding: 15px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.15);
+      color: #eee; font-family: 'Segoe UI', sans-serif; font-size: 13px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.6); z-index: 1000;
+      max-height: 95vh; overflow-y: auto;
+    }
+    h3 { margin: 0 0 15px 0; color: #00d4ff; font-size: 16px; border-bottom: 1px solid #444; padding-bottom: 8px; }
+    .control-group { margin-bottom: 12px; }
+    label { display: flex; justify-content: space-between; margin-bottom: 4px; font-weight: 500; color:#ccc;}
+    input[type=range] { width: 100%; cursor: pointer; accent-color: #ff0055; }
+    .toggle-row { display: flex; align-items: center; margin-bottom: 10px; cursor: pointer;}
+    input[type=checkbox] { margin-right: 10px; transform: scale(1.2); accent-color: #00d4ff; }
+    .color-row { display: flex; align-items: center; justify-content: space-between; margin-top:10px; }
+    input[type=color] { border: none; width: 40px; height: 30px; cursor: pointer; background: none; }
+
+    .sun-btn {
+      width: 100%; padding: 12px; margin-top: 10px; background: linear-gradient(135deg, #f5af19, #f12711);
+      color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.3s;
+      box-shadow: 0 4px 15px rgba(241, 39, 17, 0.4);
+    }
+    .sun-btn:hover { filter: brightness(1.2); transform: scale(1.02); }
+    .reset-btn {
+      width: 100%; padding: 10px; margin-top: 10px; background: #333; color: #aaa; border: 1px solid #555;
+      border-radius: 6px; cursor: pointer;
+    }
+    .reset-btn:hover { background: #444; color: white; }
+    .info { font-size: 11px; color: #888; margin-top: 10px; border-top: 1px solid #333; padding-top: 8px;}
+
+    #audioWarning {
+      position: absolute; bottom: 10px; right: 10px;
+      color: #aaa; font-size: 10px; font-family: sans-serif;
+      background: rgba(0,0,0,0.5); padding: 5px; border-radius: 4px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+<div id="controls">
+  <h3>Sinematik Bézier Sahnesi</h3>
+
+  <div class="control-group">
+    <label>Yağmur Miktarı: <span id="rainVal">300</span></label>
+    <input type="range" id="rainSlider" min="0" max="800" step="10" value="300">
+  </div>
+
+  <div class="control-group">
+    <label>Rüzgar Gücü: <span id="windVal">1.5</span></label>
+    <input type="range" id="windSlider" min="0" max="5" step="0.1" value="1.5">
+  </div>
+
+  <div class="control-group">
+    <label>Ot Yoğunluğu: <span id="densVal">150</span></label>
+    <input type="range" id="densSlider" min="50" max="400" step="10" value="150" onchange="generateGrass()">
+  </div>
+
+  <div class="control-group">
+    <label>Ot Boyu: <span id="grassHeightVal">0.66</span></label>
+    <input type="range" id="grassHeightSlider" min="0.3" max="1.0" step="0.05" value="0.66">
+  </div>
+
+  <div class="control-group">
+    <label>Ot Kalınlığı: <span id="grassThickVal">2</span></label>
+    <input type="range" id="grassThickSlider" min="1" max="5" step="0.5" value="2">
+  </div>
+
+  <div class="toggle-row">
+    <input type="checkbox" id="showBezierCP">
+    <label for="showBezierCP" style="margin:0; cursor:pointer;">İskelet ve Noktaları Göster</label>
+  </div>
+
+  <div class="color-row">
+    <span>Şemsiye Rengi:</span>
+    <input type="color" id="colorPicker" value="#ffcc00">
+  </div>
+
+  <button class="sun-btn" onclick="startSunMode()">☀️ GÜNEŞİ AÇ (Hava Değişimi)</button>
+  <button class="reset-btn" onclick="resetScene()">Fırtınaya Dön & Çiz (Reset)</button>
+
+
+</div>
+
+<div id="audioWarning">Ses için sayfaya tıklayın</div>
+
+<script>
+  // --- GLOBAL DEĞİŞKENLER ---
+  let sceneMode = 'STORM';
+  let umbrellaOpenFactor = 1.0;
+
+  let rainDrops = []; //yağmur damlaları
+  let grassBlades = []; //otlar
+  let clouds = []; // Bulutlar
+  let puddles = []; //  Su Birikintileri
+  let lightningTimer = 0; //  Şimşek zamanlayıcı
+  let flashOpacity = 0; //  Şimşek parlaması
+
+  const GROUND_Y_OFFSET = 250;
+  let timeOffset = 0;
+  let skyColor = [15, 20, 30];
+
+  // Ses
+  let rainNoise;
+  let filter;
+
+  // Nesneler
+  let umbrella = { topPoint: null, ribs: [], colors: [], radius: 170, shaft: {}, handle: {} };
+  let sun = { pos: null, rays: [], radius: 60 };
+  let sunDrawState = 0, sunT = 0, sunRayIndex = 0;
+
+  // Çizim
+  let drawState = 0;
+  let currentIndex = 0;
+  let t = 0;
+  let speed = 0.025;
+
+  let camX = 0, camY = 0, camZ = 1;
+  let targetX = 0, targetY = 0, targetZ = 1;
+
+  // UI
+  let rainSlider, windSlider, densSlider, grassHeightSlider, grassThickSlider, showCPBox, colorPicker;
+
+  function setup() {
+    createCanvas(windowWidth, windowHeight);
+
+    rainSlider = document.getElementById('rainSlider');
+    windSlider = document.getElementById('windSlider');
+    densSlider = document.getElementById('densSlider');
+    grassHeightSlider = document.getElementById('grassHeightSlider');
+    grassThickSlider = document.getElementById('grassThickSlider');
+    showCPBox = document.getElementById('showBezierCP');
+    colorPicker = document.getElementById('colorPicker');
+
+    rainSlider.oninput = () => document.getElementById('rainVal').innerText = rainSlider.value;
+    windSlider.oninput = () => document.getElementById('windVal').innerText = windSlider.value;
+    densSlider.oninput = () => document.getElementById('densVal').innerText = densSlider.value;
+    grassHeightSlider.oninput = () => document.getElementById('grassHeightVal').innerText = grassHeightSlider.value;
+    grassThickSlider.oninput = () => document.getElementById('grassThickVal').innerText = grassThickSlider.value;
+
+    rainNoise = new p5.Noise('white');
+    rainNoise.start();
+    rainNoise.amp(0);
+    filter = new p5.LowPass();
+    rainNoise.disconnect();
+    rainNoise.connect(filter);
+    filter.freq(800);
+
+    sun.pos = createVector(width/3, -height/2 + 60);
+    generateGrass();
+    generateClouds(); // Bulutları oluştur
+    resetScene();
+  }
+
+  function resetScene() {
+    sceneMode = 'STORM';
+    umbrellaOpenFactor = 1.0;
+    skyColor = [15, 20, 30];
+    rainDrops = [];
+    puddles = []; // Birikintileri temizle
+    let count = parseInt(rainSlider.value);
+    for(let i=0; i<count; i++) rainDrops.push(createDrop());
+    drawState = 0; currentIndex = 0; t = 0;
+    generateUmbrellaGeometry();
+  }
+
+  function startSunMode() {
+    if(sceneMode === 'STORM' && drawState === 4) {
+      sceneMode = 'DRAWING_SUN';
+      sunDrawState = 0; sunT = 0; sunRayIndex = 0;
+      generateSunRays();
+    }
+  }
+  //Rastgele Konum ve Çimen Eğrisi Oluşturma
+
+  function generateGrass() {
+    grassBlades = [];
+    let count = parseInt(densSlider.value);
+    for(let i=0; i<count; i++) {
+      let xPos = random(-width*1.5, width*1.5);
+      if(xPos > -80 && xPos < 80) continue;
+      grassBlades.push({
+        x: xPos, y: GROUND_Y_OFFSET, h: random(30, 60), lean: random(-0.2, 0.2),
+        color: color(random(40, 80), random(120, 200), random(60, 100)),
+        isFlower: random(1) < 0.1
+      });
+    }
+  }
+
+  //  Bulut Oluşturma
+  function generateClouds() {
+    clouds = [];
+    for(let i=0; i<30; i++) {
+      clouds.push({
+        x: random(-width*2, width*2),
+        y: random(-height, -100),
+        w: random(100, 300),
+        speed: random(0.2, 0.8),
+        puffs: [] // Her bulut birden fazla daireden oluşur
+      });
+      // Bulutun şekli (Puffs)
+      let numPuffs = floor(random(3, 6));
+      for(let j=0; j<numPuffs; j++) {
+        clouds[i].puffs.push({
+          xOff: random(-50, 50),
+          yOff: random(-20, 20),
+          size: random(40, 80)
+        });
+      }
+    }
+  }
+
+  function generateUmbrellaGeometry() {
+    umbrella.ribs = []; umbrella.colors = [];
+    umbrella.topPoint = createVector(0, -140);
+    let ribCount = 8;
+
+    for (let i = 0; i < ribCount; i++) {
+      let angle = map(i, 0, ribCount - 1, PI + 0.2, TWO_PI - 0.2);
+      let tipX = cos(angle) * umbrella.radius;
+      let tipY = sin(angle) * umbrella.radius * 0.45;
+      let p1 = createVector(umbrella.topPoint.x, umbrella.topPoint.y - 80); //Eğrinin ilk kontrol noktası
+      let p2 = createVector(tipX * 0.5, tipY - 120);//Eğrinin ikinci kontrol noktası
+      let p3 = createVector(tipX, tipY);//Eğrinin son noktası P3 tanımlanır (Bu nokta eğrinin ucudur).
+      umbrella.ribs.push({ p0: umbrella.topPoint, p1: p1, p2: p2, p3: p3 }); //Bu satırda, başlangıç noktası P0 ve diğer 3 nokta birleştirilir
+      if(i < ribCount - 1) umbrella.colors.push(color(255, 180 + random(-10,10), 0, 240));
+    }
+    umbrella.shaft = { start: createVector(0, -140), end: createVector(0, 130) };
+    umbrella.handle = { p0: createVector(0, 130), p1: createVector(0, 190), p2: createVector(35, 190), p3: createVector(35, 150) };
+  }
+
+  function generateSunRays() {
+    sun.rays = [];
+    for(let i=0; i<12; i++) {
+      let angle = map(i, 0, 12, 0, TWO_PI);
+      let p0 = createVector(cos(angle)*70, sin(angle)*70).add(sun.pos);
+      let p3 = createVector(cos(angle)*120, sin(angle)*120).add(sun.pos);
+      let p1 = createVector(cos(angle+0.2)*100, sin(angle+0.2)*100).add(sun.pos);
+      let p2 = createVector(cos(angle-0.2)*100, sin(angle-0.2)*100).add(sun.pos);
+      sun.rays.push({ p0: p0, p1: p1, p2: p2, p3: p3 });
+    }
+  }
+
+  function draw() {
+    let targetColor = (sceneMode === 'STORM') ? [15, 20, 30] : [100, 180, 255];
+    skyColor[0] = lerp(skyColor[0], targetColor[0], 0.02);
+    skyColor[1] = lerp(skyColor[1], targetColor[1], 0.02);
+    skyColor[2] = lerp(skyColor[2], targetColor[2], 0.02);
+    background(skyColor[0], skyColor[1], skyColor[2]);
+
+    //  Şimşek Parlaması
+    if(flashOpacity > 0) {
+      background(255, 255, 255, flashOpacity);
+      flashOpacity -= 15; // Yavaşça sön
+    }
+
+    translate(width/2, height/2);
+
+    timeOffset += 0.01;
+    let windForce = (sceneMode === 'STORM') ? parseFloat(windSlider.value) : parseFloat(windSlider.value) * 0.2;
+
+    // Ses
+    let rainAmount = parseInt(rainSlider.value);
+    if (sceneMode === 'STORM' && rainAmount > 0) {
+      let targetVol = map(rainAmount, 0, 800, 0, 0.3);
+      rainNoise.amp(targetVol, 0.1);
+    } else {
+      rainNoise.amp(0, 0.2);
+    }
+
+    // Kamera
+    let targetPoint = createVector(0,0);
+    let zoomVal = 0.8;
+    let camShake = sin(timeOffset * 2) * windForce * 2;
+
+    if (sceneMode === 'DRAWING_SUN') {
+      let sunFocus = sun.pos.copy();
+      targetX = -sunFocus.x; targetY = -sunFocus.y; targetZ = 2.0;
+    }
+    // Zoom Hedefinin Çizilen Noktaya Kilitlenmesi
+    else if (sceneMode === 'STORM' && drawState < 4) {
+      if (drawState === 0 && umbrella.ribs[currentIndex]) targetPoint = getBezierPos(umbrella.ribs[currentIndex], t);
+      else if (drawState === 2) { targetPoint = p5.Vector.lerp(umbrella.shaft.start, umbrella.shaft.end, t); zoomVal=1.5;}
+      else if (drawState === 3) { targetPoint = getBezierPos(umbrella.handle, t); zoomVal=3.0;}
+      else { targetPoint = createVector(0, 50); zoomVal = 0.9; }
+      if(drawState < 2) zoomVal = 1.8;
+      targetX = -targetPoint.x + camShake; targetY = -targetPoint.y; targetZ = zoomVal;
+    }
+    else {
+      targetX = 0; targetY = 30; targetZ = 0.95;
+      if(sceneMode === 'STORM') targetX += camShake;
+    }
+    //akıcı haraket
+    camX = lerp(camX, targetX, 0.08);
+    camY = lerp(camY, targetY, 0.08);
+    camZ = lerp(camZ, targetZ, 0.05);
+
+    scale(camZ);
+    translate(camX, camY);
+
+    // --- ARKA PLAN KATMANI ---
+
+    //  Bulutları Çiz
+    drawClouds(windForce);
+
+    //  Şimşek Çizgisi (Rastgele)
+    if(sceneMode === 'STORM' && random(1) < 0.03) { // %0.3 ihtimal
+      triggerLightning();
+    }
+
+    // Zemin
+    let groundY = GROUND_Y_OFFSET;
+    noStroke(); fill(10 + (skyColor[0]-15)*0.5, 12 + (skyColor[0]-15)*0.5, 20 + (skyColor[0]-15)*0.5);
+    rect(-width*5, groundY, width*10, height*5);
+    stroke(50, 60, 80); strokeWeight(2);
+    line(-width*5, groundY, width*10, groundY);
+
+    //  Su Birikintilerini (Halkaları) Çiz
+    drawPuddles();
+
+    if (sceneMode !== 'STORM') drawSun();
+    drawAdvancedGrassSystem(windForce, groundY);
+
+    let shouldSpawn = (sceneMode === 'STORM' && drawState === 4);
+    drawRainSystem(windForce, groundY, shouldSpawn);
+
+    if (sceneMode === 'SUNNY_DONE') umbrellaOpenFactor = lerp(umbrellaOpenFactor, 0.15, 0.05);
+    else umbrellaOpenFactor = lerp(umbrellaOpenFactor, 1.0, 0.05);
+
+    push();
+    rotate(radians(sin(timeOffset) * windForce));
+
+    if(drawState === 4) drawProportionalKidWithHair(groundY, windForce);
+
+    // Şemsiye Çizimi
+    if (drawState < 4 && sceneMode === 'STORM') {
+      drawProgressiveUmbrella();
+      advanceState();
+    } else {
+      drawDynamicUmbrella(umbrellaOpenFactor);
+    }
+
+    if(showCPBox.checked && drawState === 4) drawControlPointsForUmbrella();
+    pop();
+  }
+
+  // --- EFEKTLER ---
+
+  function drawClouds(wind) {
+    noStroke();
+    // Bulut rengi: Fırtınada gri, güneşte beyaz
+    let cVal = (sceneMode === 'STORM') ? 50 : 240;
+    let alpha = (sceneMode === 'STORM') ? 100 : 200;
+    fill(cVal, alpha);
+
+    for(let c of clouds) {
+      c.x += c.speed + (wind * 0.5); // Rüzgarla hareket
+      if(c.x > width * 2) c.x = -width * 2; // Döngü
+
+      push();
+      translate(c.x, c.y);
+      for(let p of c.puffs) {
+        ellipse(p.xOff, p.yOff, p.size, p.size * 0.6);
+      }
+      pop();
+    }
+  }
+
+  function triggerLightning() {
+    flashOpacity = 150; // Ekranı aydınlat
+    // Basit bir şimşek çizgisi çiz
+    stroke(255, 255, 200); strokeWeight(3);
+    let lx = random(-width, width);
+    let ly = -height;
+    for(let i=0; i<10; i++) {
+      let nx = lx + random(-50, 50);
+      let ny = ly + random(50, 150);
+      line(lx, ly, nx, ny);
+      lx = nx; ly = ny;
+    }
+  }
+
+  function drawPuddles() {
+    noFill(); stroke(100, 150, 255, 100); strokeWeight(2);
+    for(let i = puddles.length - 1; i >= 0; i--) {
+      let p = puddles[i];
+      p.age += 1;
+      p.size += 0.5;
+      stroke(100, 150, 255, 150 - p.age * 3); // Zamanla sön
+      ellipse(p.x, p.y, p.size, p.size * 0.3); // Perspektif için basık halka
+      if(p.age > 50) puddles.splice(i, 1);
+    }
+  }
+
+  function drawProportionalKidWithHair(gY, wind) {
+    let headY = gY - 190;
+    drawingContext.shadowBlur = 15;
+    drawingContext.shadowColor = "rgba(255, 255, 100, 0.4)";
+    noStroke(); fill(255, 220, 0); arc(0, headY, 65, 70, PI, TWO_PI);
+    noFill(); stroke(255, 200, 150); strokeWeight(2);
+    let hairNoise = noise(headY * 0.01, timeOffset);
+    let hairWind = map(hairNoise, 0, 1, -15, 15) * wind;
+    for(let i=-25; i<=25; i+=10) { bezier(i, headY - 2, i - hairWind*0.5, headY + 10, i + hairWind, headY + 20, i, headY + 25); }
+    noStroke(); fill(255, 230, 210); arc(0, headY, 45, 50, 0, PI);
+    fill(0); ellipse(-10, headY + 10, 5, 5); ellipse(10, headY + 10, 5, 5);
+    noFill(); stroke(0); strokeWeight(2.5); arc(0, headY + 15, 12, 10, 0, PI);
+    noStroke(); fill(255, 200, 0);
+    let shoulderY = headY + 5; let bottomY = gY - 50; let widthBottom = 50;
+    beginShape(); vertex(0, shoulderY);
+    bezierVertex(-35, shoulderY + 25, -widthBottom - 15, bottomY - 30, -widthBottom, bottomY);
+    bezierVertex(-15, bottomY + 10, 15, bottomY + 10, widthBottom, bottomY);
+    bezierVertex(widthBottom + 15, bottomY - 30, 35, shoulderY + 25, 0, shoulderY);
+    endShape(CLOSE);
+    stroke(180); strokeWeight(6); line(-15, bottomY, -18, gY); line(15, bottomY, 18, gY);
+    noStroke(); fill(50, 50, 200); ellipse(-20, gY, 18, 12); ellipse(20, gY, 18, 12);
+    noFill(); stroke(255, 200, 0); strokeWeight(10);
+    bezier(20, shoulderY + 20, 35, shoulderY + 40, 10, shoulderY + 60, 0, shoulderY + 30);
+    noStroke(); fill(255, 230, 210); ellipse(0, shoulderY + 30, 14, 14);
+    drawingContext.shadowBlur = 0;
+  }
+
+  function drawProgressiveUmbrella() {
+    noFill(); strokeCap(ROUND);
+    drawingContext.shadowBlur = 10; drawingContext.shadowColor = "rgba(224,4,4,0.3)";
+    if (drawState === 0) {
+      for(let i=0; i < currentIndex; i++) {
+        if (i < umbrella.ribs.length - 1) drawFilledSegment(i, 1.0);
+      }
+    } else {
+      for(let i=0; i < umbrella.ribs.length - 1; i++) drawFilledSegment(i, 1.0);
+    }
+    stroke(255); strokeWeight(4);
+    if(drawState === 0) {
+      for(let i=0; i < currentIndex; i++) drawBezierCurve(umbrella.ribs[i]);
+      drawPartialBezier(umbrella.ribs[currentIndex], t, true);
+    } else {
+      umbrella.ribs.forEach(r => drawBezierCurve(r));
+    }
+    stroke(100, 60, 30); strokeWeight(6); drawingContext.shadowBlur=0;
+    if(drawState > 2) line(umbrella.shaft.start.x, umbrella.shaft.start.y, umbrella.shaft.end.x, umbrella.shaft.end.y);
+    drawingContext.shadowBlur = 20; drawingContext.shadowColor = "white";
+    if(drawState===2) {
+      stroke(255); strokeWeight(6);
+      let p = p5.Vector.lerp(umbrella.shaft.start, umbrella.shaft.end, t);
+      line(umbrella.shaft.start.x, umbrella.shaft.start.y, p.x, p.y);
+      noStroke(); fill(255); ellipse(p.x, p.y, 8,8);
+    }
+    else if(drawState===3) { stroke(255); strokeWeight(6); drawPartialBezier(umbrella.handle, t, true); }
+  }
+
+  function drawFilledSegment(index, openFactor) {
+    if (index >= umbrella.ribs.length - 1) return;
+    let r1 = umbrella.ribs[index]; let r2 = umbrella.ribs[index+1];
+    let p2_1 = createVector(r1.p2.x * openFactor, r1.p2.y);
+    let p3_1 = createVector(r1.p3.x * openFactor, r1.p3.y);
+    let p3_2 = createVector(r2.p3.x * openFactor, r2.p3.y);
+    noStroke(); fill(umbrella.colors[index]);
+    let midX = (p3_1.x + p3_2.x) / 2; let midY = (p3_1.y + p3_2.y) / 2; let cpY = midY - 40;
+    beginShape();
+    vertex(r1.p0.x, r1.p0.y); vertex(p3_1.x, p3_1.y);
+    bezierVertex(p3_1.x*0.6 + midX*0.4, cpY, p3_2.x*0.6 + midX*0.4, cpY, p3_2.x, p3_2.y);
+    endShape(CLOSE);
+    noFill(); stroke(255); strokeWeight(3);
+    bezier(p3_1.x, p3_1.y, p3_1.x*0.6 + midX*0.4, cpY, p3_2.x*0.6 + midX*0.4, cpY, p3_2.x, p3_2.y);
+  }
+
+  function drawDynamicUmbrella(openFactor) {
+    let dynamicRibs = [];
+    for(let rib of umbrella.ribs) {
+      let drop = (1 - openFactor) * 150;
+      dynamicRibs.push({
+        p0: rib.p0, p1: rib.p1,
+        p2: createVector(rib.p2.x * openFactor, rib.p2.y + drop),
+        p3: createVector(rib.p3.x * openFactor, rib.p3.y + drop)
+      });
+    }
+    if(openFactor > 0.2) {
+      noStroke();
+      for(let i=0; i < dynamicRibs.length - 1; i++) {
+        fill(umbrella.colors[i]);
+        let r1 = dynamicRibs[i]; let r2 = dynamicRibs[i+1];
+        let midX = (r1.p3.x + r2.p3.x) / 2; let midY = (r1.p3.y + r2.p3.y) / 2;
+        let cpY = midY - (40 * openFactor);
+        beginShape();
+        vertex(r1.p0.x, r1.p0.y); vertex(r1.p3.x, r1.p3.y);
+        bezierVertex(r1.p3.x*0.6 + midX*0.4, cpY, r2.p3.x*0.6 + midX*0.4, cpY, r2.p3.x, r2.p3.y);
+        endShape(CLOSE);
+      }
+    }
+    noFill(); strokeCap(ROUND); drawingContext.shadowBlur = 5; drawingContext.shadowColor = "rgb(255,248,248)";
+    stroke(255); strokeWeight(4);
+    for(let r of dynamicRibs) bezier(r.p0.x, r.p0.y, r.p1.x, r.p1.y, r.p2.x, r.p2.y, r.p3.x, r.p3.y);
+    if(openFactor > 0.2) {
+      for(let i=0; i < dynamicRibs.length - 1; i++) {
+        let r1 = dynamicRibs[i]; let r2 = dynamicRibs[i+1];
+        let midX = (r1.p3.x + r2.p3.x) / 2; let midY = (r1.p3.y + r2.p3.y) / 2;
+        let cpY = midY - (40 * openFactor);
+        bezier(r1.p3.x, r1.p3.y, r1.p3.x*0.6 + midX*0.4, cpY, r2.p3.x*0.6 + midX*0.4, cpY, r2.p3.x, r2.p3.y);
+      }
+    }
+    stroke(100, 60, 30); strokeWeight(6); drawingContext.shadowBlur=0;
+    line(umbrella.shaft.start.x, umbrella.shaft.start.y, umbrella.shaft.end.x, umbrella.shaft.end.y);
+    drawBezierCurve(umbrella.handle);
+  }
+
+  function drawSun() {
+    if (sceneMode === 'DRAWING_SUN') {
+      sunT += 0.05;
+      if (sunDrawState === 0 && sunT > 1) { sunT = 0; sunDrawState = 1; }
+      else if (sunDrawState === 1 && sunT > 1) { sunT = 0; sunRayIndex++; if(sunRayIndex >= sun.rays.length) sceneMode = 'SUNNY_DONE'; }
+    }
+    noStroke(); fill(255, 200, 50); drawingContext.shadowBlur = 50; drawingContext.shadowColor = "orange";
+    let centerSize = (sceneMode === 'DRAWING_SUN' && sunDrawState === 0) ? sun.radius * 2 * sunT : sun.radius * 2;
+    ellipse(sun.pos.x, sun.pos.y, centerSize);
+    stroke(255, 220, 100); strokeWeight(4); noFill();
+    let limit = (sceneMode === 'DRAWING_SUN' && sunDrawState === 1) ? sunRayIndex : sun.rays.length;
+    if(sceneMode === 'SUNNY_DONE') limit = sun.rays.length;
+    for(let i=0; i<limit; i++) drawBezierCurve(sun.rays[i]);
+    if(sceneMode === 'DRAWING_SUN' && sunDrawState === 1 && sunRayIndex < sun.rays.length) drawPartialBezier(sun.rays[sunRayIndex], sunT, true);
+    drawingContext.shadowBlur = 0;
+  }
+  //  Gürültü Temelli Deformasyon ve Kontrol Noktası Hesaplama
+  function drawAdvancedGrassSystem(wind, gY) {
+    noFill(); let showCP = showCPBox.checked;
+    let grassHeightFactor = parseFloat(grassHeightSlider.value);
+    let grassThick = parseFloat(grassThickSlider.value);
+    for (let g of grassBlades) {
+      let noiseVal = noise(g.x * 0.01, timeOffset); let windBend = map(noiseVal, 0, 1, -10, 40) * wind;
+      let p0x = g.x; let p0y = g.y;
+      let p3x = g.x + windBend + (g.lean * 20); let p3y = g.y - g.h;
+      let p1x = g.x + 10 + (windBend * 0.2); let p1y = g.y - g.h * grassHeightFactor;
+      let p2x = g.x + 20 + (windBend * 0.5); let p2y = g.y - g.h * (grassHeightFactor*2);
+      strokeWeight(grassThick); stroke(g.color);
+      bezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y);
+      if(g.isFlower) drawBezierFlower(p3x, p3y, windBend * 0.1);
+      if(showCP && sceneMode==='STORM') { strokeWeight(1); stroke(255, 50, 50, 80); line(p0x, p0y, p1x, p1y); line(p3x, p3y, p2x, p2y); fill(255, 0, 0); noStroke(); ellipse(p1x, p1y, 2, 2); ellipse(p2x, p2y, 2, 2); noFill();}
+    }
+  }
+
+  function drawBezierFlower(x, y, sway) {
+    push(); translate(x, y); rotate(sway); noStroke();
+    fill(255, 100, 150);
+    for(let i=0; i<5; i++) { push(); rotate(TWO_PI/5 * i); beginShape(); vertex(0, 0); bezierVertex(5, -10, 10, -10, 0, -15); bezierVertex(-10, -10, -5, -10, 0, 0); endShape(CLOSE); pop(); }
+    fill(255, 255, 100); ellipse(0, 0, 6, 6); pop();
+  }
+
+  function drawRainSystem(wind, gY, shouldSpawn) {
+    stroke(180, 220, 255, 120); strokeWeight(1.5);
+    let maxDrops = parseInt(rainSlider.value);
+    if(shouldSpawn && rainDrops.length < maxDrops) rainDrops.push(createDrop());
+    if (shouldSpawn && rainDrops.length > maxDrops) rainDrops.splice(0, rainDrops.length - maxDrops);
+    for (let i = rainDrops.length - 1; i >= 0; i--) {
+      let drop = rainDrops[i]; drop.y += drop.speed; drop.x += wind * 2;
+      if(umbrellaOpenFactor > 0.5 && drop.x > -umbrella.radius && drop.x < umbrella.radius && drop.y > umbrella.topPoint.y + 10 && drop.y < umbrella.shaft.end.y - 40) { rainDrops.splice(i, 1); continue; }
+      if(drop.y > gY) {
+        //  Su birikintisi ekle
+        puddles.push({x: drop.x, y: gY, size: 5, age: 0});
+        rainDrops.splice(i, 1);
+        continue;
+      }
+      line(drop.x, drop.y, drop.x - wind, drop.y - drop.len);
+    }
+  }
+
+  function createDrop() { return { x: random(-width*2, width*2), y: random(-height, -100), speed: random(15, 25), len: random(10, 20) }; }
+
+  function mousePressed() {
+    if (getAudioContext().state !== 'running') { getAudioContext().resume(); }
+    let worldMX = (mouseX - width/2 - camX) / camZ; let worldMY = (mouseY - height/2 - camY) / camZ;
+    if(drawState === 4) {
+      for(let i=0; i < umbrella.ribs.length - 1; i++) {
+        let r1 = umbrella.ribs[i]; let r2 = umbrella.ribs[i+1];
+        let centerX = (r1.p3.x + r2.p3.x) / 2 * 0.6;
+        if (dist(worldMX, worldMY, centerX, -50) < 60) { umbrella.colors[i] = color(colorPicker.value); umbrella.colors[i].setAlpha(220); }
+      }
+    }
+  }
+
+  function drawControlPointsForUmbrella() { //şemsiye kontrol noktaları
+    strokeWeight(1); stroke(0, 255, 255, 150);
+    for(let rib of umbrella.ribs) {
+      line(rib.p0.x, rib.p0.y, rib.p1.x, rib.p1.y); line(rib.p3.x, rib.p3.y, rib.p2.x, rib.p2.y);
+      fill(0,255,255); noStroke(); ellipse(rib.p1.x, rib.p1.y, 3,3); ellipse(rib.p2.x, rib.p2.y, 3,3); noFill();
+    }
+  }
+
+  function drawBezierCurve(o) { bezier(o.p0.x, o.p0.y, o.p1.x, o.p1.y, o.p2.x, o.p2.y, o.p3.x, o.p3.y); }
+  function drawPartialBezier(obj, prog, showTip) {
+    beginShape(); for (let i = 0; i <= prog; i += 0.05) { let p = getBezierPos(obj, i); vertex(p.x, p.y); } endShape();
+    if(showTip && prog<1 && prog>0) { let tip=getBezierPos(obj, prog); push(); translate(tip.x, tip.y); fill(255); noStroke(); ellipse(0,0,5,5); pop(); }
+  }
+  function getBezierPos(obj, tVal) {
+    return createVector(bezierPoint(obj.p0.x, obj.p1.x, obj.p2.x, obj.p3.x, tVal), bezierPoint(obj.p0.y, obj.p1.y, obj.p2.y, obj.p3.y, tVal)); }
+  function advanceState() {
+    if (drawState < 4) {
+      t += speed;
+      if (t >= 1) {
+        t = 0; currentIndex++;
+        if (drawState === 0 && currentIndex >= umbrella.ribs.length) { drawState=2; currentIndex=0; }
+        else if (drawState === 2) { drawState=3; currentIndex=0; }
+        else if (drawState === 3) { drawState=4; }
+      }
+    }
+  }
+  function windowResized() { resizeCanvas(windowWidth, windowHeight); generateGrass(); }
+</script>
+</body>
+</html>
